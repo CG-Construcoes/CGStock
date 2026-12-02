@@ -1004,3 +1004,63 @@ export async function updateToolAssetAction(input: {
     return { error: error instanceof Error ? error.message : "Erro ao atualizar ferramenta." }
   }
 }
+
+/**
+ * Exclui uma ferramenta da Ferramentaria.
+ * Só permite excluir ferramentas SEM histórico de empréstimos: excluir uma
+ * ferramenta já emprestada apagaria a identidade dela do histórico (o vínculo
+ * vira NULL no banco). Nesses casos o correto é inativar.
+ */
+export async function deleteToolAssetAction(id: string) {
+  let session
+  try {
+    session = await requireLoanPermission()
+  } catch {
+    return { error: "Não autorizado." }
+  }
+
+  const existing = await db.toolAsset.findUnique({
+    where: { id },
+    include: { warehouse: { select: { name: true } } },
+  })
+  if (!existing) return { error: "Ferramenta não encontrada." }
+
+  try {
+    await assertWarehouseAccess(existing.warehouseId, session.userId)
+  } catch {
+    return { error: "Você não tem acesso a este almoxarifado." }
+  }
+
+  const loanUsage = await db.toolLoanItem.count({ where: { toolAssetId: existing.id } })
+  if (loanUsage > 0) {
+    return {
+      error: `A ferramenta "${existing.name}" (${existing.code}) já possui ${loanUsage} registro(s) de empréstimo. Para preservar o histórico, inative-a em vez de excluir.`,
+    }
+  }
+
+  try {
+    await db.toolAsset.delete({ where: { id: existing.id } })
+
+    await logAudit(
+      "TOOL_ASSET_DELETED",
+      "ToolAsset",
+      existing.id,
+      {
+        code: existing.code,
+        name: existing.name,
+        warehouse: existing.warehouse.name,
+        trackingType: existing.trackingType,
+        totalQuantity: existing.totalQuantity,
+      },
+      session.userId
+    )
+
+    revalidatePath("/tool-loans")
+    revalidatePath("/tool-loans/print-labels")
+
+    return { success: true as const }
+  } catch (error) {
+    console.error("deleteToolAssetAction error:", error)
+    return { error: error instanceof Error ? error.message : "Erro ao excluir ferramenta." }
+  }
+}

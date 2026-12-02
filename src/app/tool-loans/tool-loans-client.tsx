@@ -11,6 +11,7 @@ import {
   listToolRoomData,
   createToolAssetAction,
   updateToolAssetAction,
+  deleteToolAssetAction,
   type OpenLoanItemDTO,
   type OpenEmployeeLoanSummary,
   type ToolAssetDTO,
@@ -152,6 +153,8 @@ export function ToolLoansClient({
   const [editingTool, setEditingTool] = useState<ToolAssetDTO | null>(null)
   const [isSavingTool, setIsSavingTool] = useState(false)
   const [qrPreviewTool, setQrPreviewTool] = useState<ToolAssetDTO | null>(null)
+  const [deletingTool, setDeletingTool] = useState<ToolAssetDTO | null>(null)
+  const [isDeletingTool, setIsDeletingTool] = useState(false)
 
   // Form states de cadastro/edição de ferramenta
   const [formWarehouseId, setFormWarehouseId] = useState(
@@ -273,6 +276,25 @@ export function ToolLoansClient({
       toast.error("Erro ao salvar ferramenta.")
     } finally {
       setIsSavingTool(false)
+    }
+  }
+
+  const handleDeleteTool = async () => {
+    if (!deletingTool) return
+    setIsDeletingTool(true)
+    try {
+      const res = await deleteToolAssetAction(deletingTool.id)
+      if ("error" in res && res.error) {
+        toast.error(res.error)
+        return
+      }
+      toast.success(`Ferramenta "${deletingTool.name}" (${deletingTool.code}) excluída.`)
+      setDeletingTool(null)
+      await refreshAllData()
+    } catch {
+      toast.error("Erro ao excluir ferramenta.")
+    } finally {
+      setIsDeletingTool(false)
     }
   }
 
@@ -893,6 +915,16 @@ export function ToolLoansClient({
                             title="Editar ferramenta"
                           >
                             <Edit className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            className="h-9 w-9 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            onClick={() => setDeletingTool(tool)}
+                            title="Excluir ferramenta"
+                          >
+                            <Trash2 className="h-4 w-4" />
                           </Button>
                         </div>
                       </div>
@@ -1580,6 +1612,47 @@ export function ToolLoansClient({
       {/* =========================================================
           MODAL DE CADASTRO / EDIÇÃO DE FERRAMENTA (Bottom-sheet no mobile)
          ========================================================= */}
+      {/* =========================================================
+          MODAL DE CONFIRMAÇÃO DE EXCLUSÃO DE FERRAMENTA
+         ========================================================= */}
+      {deletingTool && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-card text-card-foreground border border-border rounded-t-2xl sm:rounded-xl max-w-md w-full p-4 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-2 border-b border-border">
+              <div className="flex items-center gap-2">
+                <Trash2 className="h-5 w-5 text-destructive shrink-0" />
+                <h3 className="font-bold text-sm sm:text-base">Excluir Ferramenta</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingTool(null)}
+                className="text-muted-foreground hover:text-foreground p-1.5 rounded-md"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <p className="text-sm text-foreground">
+              Tem certeza que deseja excluir <strong>{deletingTool.name}</strong>{" "}
+              <span className="text-muted-foreground">({deletingTool.code})</span>?
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Essa ação não pode ser desfeita. Ferramentas que já foram emprestadas não podem ser
+              excluídas para preservar o histórico — nesse caso, inative a ferramenta na tela de edição.
+            </p>
+
+            <div className="flex gap-2 justify-end pt-1">
+              <Button type="button" variant="outline" onClick={() => setDeletingTool(null)} disabled={isDeletingTool}>
+                Cancelar
+              </Button>
+              <Button type="button" variant="destructive" onClick={handleDeleteTool} disabled={isDeletingTool}>
+                {isDeletingTool ? "Excluindo..." : "Excluir"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isToolModalOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/60 backdrop-blur-xs">
           <div className="bg-card text-card-foreground border border-border rounded-t-2xl sm:rounded-xl max-w-lg w-full p-4 sm:p-6 shadow-2xl space-y-4 max-h-[92vh] overflow-y-auto">
