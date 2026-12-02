@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { productSearchSql, productSearchWhere } from "@/lib/product-search"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import Link from "next/link"
 import { db } from "@/lib/db"
@@ -14,6 +15,7 @@ import { Prisma } from "@prisma/client"
 import { resolveWarehouseContext } from "@/lib/dal"
 
 import { requirePermissionPage, hasPermission } from "@/lib/permissions"
+import { normalizeNums } from "@/lib/raw-num"
 
 export default async function ProductsPage({
   searchParams,
@@ -21,10 +23,12 @@ export default async function ProductsPage({
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>
 }) {
   await requirePermissionPage('PRODUCT_VIEW')
-  const [hasCreate, hasUpdate, hasDelete] = await Promise.all([
+  const [hasCreate, hasUpdate, hasDelete, canAdjustStock, units] = await Promise.all([
     hasPermission('PRODUCT_CREATE'),
     hasPermission('PRODUCT_UPDATE'),
-    hasPermission('PRODUCT_DELETE')
+    hasPermission('PRODUCT_DELETE'),
+    hasPermission('STOCK_ADJUST'),
+    db.productUnit.findMany({ where: { status: 'ACTIVE' }, select: { id: true, code: true }, orderBy: { code: 'asc' } }),
   ])
   const resolvedSearchParams = await searchParams
   const search = resolvedSearchParams.q as string
@@ -36,12 +40,8 @@ export default async function ProductsPage({
   const selectedWarehouse = warehouses.find(w => w.id === selectedWarehouseId)
 
   const where: Prisma.ProductWhereInput = {}
-  if (search) {
-    where.OR = [
-      { name: { contains: search, mode: 'insensitive' } },
-      { code: { contains: search, mode: 'insensitive' } }
-    ]
-  }
+  const searchWhere = productSearchWhere(search)
+  if (searchWhere) Object.assign(where, searchWhere)
   if (categoryId) where.categoryId = categoryId
   if (status) where.status = status
   if (selectedWarehouseId) {
@@ -61,18 +61,17 @@ export default async function ProductsPage({
   const isEmptyScope = effectiveScopeIds !== null && effectiveScopeIds.length === 0
 
   const conditions: Prisma.Sql[] = []
-  if (search) {
-    conditions.push(Prisma.sql`(p.name ILIKE ${`%${search}%`} OR p.code ILIKE ${`%${search}%`})`)
-  }
+  const searchSql = productSearchSql(search)
+  if (searchSql) conditions.push(searchSql)
   if (categoryId) {
-    conditions.push(Prisma.sql`p."categoryId" = ${categoryId}`)
+    conditions.push(Prisma.sql`p.\`categoryId\` = ${categoryId}`)
   }
   if (status) {
     conditions.push(Prisma.sql`p.status = ${status}`)
   }
   if (effectiveScopeIds !== null && effectiveScopeIds.length > 0) {
     conditions.push(
-      Prisma.sql`EXISTS (SELECT 1 FROM "Stock" sx WHERE sx."productId" = p.id AND sx."warehouseId" IN (${Prisma.join(effectiveScopeIds)}))`
+      Prisma.sql`EXISTS (SELECT 1 FROM \`Stock\` sx WHERE sx.\`productId\` = p.id AND sx.\`warehouseId\` IN (${Prisma.join(effectiveScopeIds)}))`
     )
   }
 
@@ -81,10 +80,10 @@ export default async function ProductsPage({
     : Prisma.empty
 
   const stockJoinSql = effectiveScopeIds === null
-    ? Prisma.sql`LEFT JOIN "Stock" s ON s."productId" = p.id`
+    ? Prisma.sql`LEFT JOIN \`Stock\` s ON s.\`productId\` = p.id`
     : effectiveScopeIds.length > 0
-    ? Prisma.sql`LEFT JOIN "Stock" s ON s."productId" = p.id AND s."warehouseId" IN (${Prisma.join(effectiveScopeIds)})`
-    : Prisma.sql`LEFT JOIN "Stock" s ON FALSE`
+    ? Prisma.sql`LEFT JOIN \`Stock\` s ON s.\`productId\` = p.id AND s.\`warehouseId\` IN (${Prisma.join(effectiveScopeIds)})`
+    : Prisma.sql`LEFT JOIN \`Stock\` s ON 1=0`
 
   type ProductSummaryRow = {
     totalCount: number
@@ -109,13 +108,13 @@ export default async function ProductsPage({
         db.productCategory.findMany({ orderBy: { name: 'asc' } }),
         db.$queryRaw<ProductSummaryRow[]>`
           SELECT
-            COUNT(DISTINCT p.id)::int AS "totalCount",
-            COALESCE(SUM(s.quantity), 0)::float8 AS "totalItemsInStock",
-            COALESCE(SUM(s.quantity * COALESCE(p."averageCost", 0)), 0)::float8 AS "grandTotalValue"
-          FROM "Product" p
+            COUNT(DISTINCT p.id) AS \`totalCount\`,
+            COALESCE(SUM(s.quantity), 0) AS \`totalItemsInStock\`,
+            COALESCE(SUM(s.quantity * COALESCE(p.\`averageCost\`, 0)), 0) AS \`grandTotalValue\`
+          FROM \`Product\` p
           ${stockJoinSql}
           ${whereSql}
-        `
+        `.then((rows) => rows.map(normalizeNums))
       ])
 
   const totalCount = Number(summaryRows[0]?.totalCount || 0)
@@ -185,6 +184,9 @@ export default async function ProductsPage({
         })}
         hasUpdate={hasUpdate}
         hasDelete={hasDelete}
+        categories={categories.map(c => ({ id: c.id, name: c.name, active: c.status === 'ACTIVE' }))}
+        units={units}
+        canAdjustStock={canAdjustStock}
         selectedWarehouseId={selectedWarehouseId}
         paginationSlot={
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-border px-4 py-3 bg-muted/20 mt-auto">
