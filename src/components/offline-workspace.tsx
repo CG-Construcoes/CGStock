@@ -269,7 +269,7 @@ export function OfflineWorkspace({
           </div>
         </div>
         <Card>
-          <CardContent className="p-6">
+          <CardContent className="p-6 sm:p-6 sm:pt-8">
             <TransferForm
               userId={userId}
               sessionExpiresAt={sessionExpiresIso}
@@ -279,6 +279,7 @@ export function OfflineWorkspace({
               products={products.map((p) => ({
                 id: p.id,
                 code: p.code,
+                barcode: p.barcode,
                 name: p.name,
                 unitId: p.unitId || catalog?.units?.find((u) => u.code === p.unitCode)?.id || null,
               }))}

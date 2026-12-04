@@ -25,7 +25,7 @@ export default async function NewTransferPage({
     }),
     db.product.findMany({ 
       where: { status: 'ACTIVE' },
-      select: { id: true, code: true, name: true, unitId: true },
+      select: { id: true, code: true, name: true, unitId: true, barcode: true },
       orderBy: { name: 'asc' }
     }),
     db.user.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true, employeeCode: true, qrToken: true, qrStatus: true }, orderBy: { name: 'asc' } }),
@@ -43,7 +43,7 @@ export default async function NewTransferPage({
       </div>
 
       <Card>
-        <CardContent className="p-6">
+        <CardContent className="p-6 sm:p-6 sm:pt-8">
           <TransferForm
             warehouses={JSON.parse(JSON.stringify(warehouses))}
             products={JSON.parse(JSON.stringify(products))}

@@ -15,7 +15,7 @@ import { queueOfflineOperation } from "@/lib/offline-sync"
 
 import { toast } from "sonner"
 
-type TransferProduct = { id: string; code: string; name: string; unitId: string | null }
+type TransferProduct = { id: string; code: string; name: string; unitId: string | null; barcode?: string | null }
 type TransferWarehouse = { id: string; name: string; locations: { id: string; code: string }[] }
 type Employee = { id: string; name: string; employeeCode?: string | null; qrToken?: string | null; qrStatus: string }
 type Stock = { productId: string; warehouseId: string; locationId: string; quantity: number }
@@ -39,6 +39,7 @@ export function TransferForm({ warehouses, products, employees, stocks, userId, 
   const [requesterId, setRequesterId] = useState("")
   const [notes, setNotes] = useState("")
   const [scannerOpen, setScannerOpen] = useState(false)
+  const [scanningProductItemId, setScanningProductItemId] = useState<string | null>(null)
   const [localStocks, setLocalStocks] = useState(stocks)
   useEffect(() => setLocalStocks(stocks), [stocks])
   const employeeOptions = useMemo(() => employees.map(e => ({ value: e.id, label: `${e.name}${e.employeeCode ? ` · ${e.employeeCode}` : ''}` })), [employees])
@@ -76,6 +77,24 @@ export function TransferForm({ warehouses, products, employees, stocks, userId, 
   const removeItem = (id: string) => setItems(prev => prev.length > 1 ? prev.filter(i => i.id !== id) : prev)
   const updateItem = (id: string, field: keyof TransferItem, value: string | number) =>
     setItems(prev => prev.map(i => i.id === id ? { ...i, [field]: value } : i))
+
+  const scanProduct = (value: string) => {
+    const code = value.trim().toLowerCase()
+    const itemId = scanningProductItemId
+    setScanningProductItemId(null)
+    if (!itemId || !code) return
+    const matches = products.filter(product => product.code.toLowerCase() === code || product.barcode?.toLowerCase() === code)
+    if (!matches.length) return toast.error("Produto não encontrado no catálogo deste dispositivo.")
+    const available = matches.filter(product => (balances.get(product.id) ?? 0) > 0)
+    if (!available.length) return toast.error("Produto sem saldo na localização de origem selecionada.")
+    if (available.length > 1) return toast.error("Mais de um produto usa esta etiqueta. Selecione o produto pela lista.")
+    const product = available[0]
+    if (items.some(item => item.id !== itemId && item.productId === product.id)) {
+      return toast.info("Produto já adicionado. Ajuste a quantidade na linha existente.")
+    }
+    updateItem(itemId, "productId", product.id)
+    toast.success(`${product.name} selecionado.`)
+  }
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -186,6 +205,7 @@ export function TransferForm({ warehouses, products, employees, stocks, userId, 
         </div>
       )}
       {scannerOpen && <QRScanner title="QR Code do solicitante" onScanSuccess={scanEmployee} onClose={() => setScannerOpen(false)} />}
+      {scanningProductItemId && <QRScanner title="QR Code do produto" onScanSuccess={scanProduct} onClose={() => setScanningProductItemId(null)} />}
       <form onSubmit={handleSubmit} className="space-y-8">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-2">
@@ -220,22 +240,34 @@ export function TransferForm({ warehouses, products, employees, stocks, userId, 
 
           {items.map(item => (
             <div key={item.id} className="border rounded-lg p-4 bg-muted flex items-start gap-4">
-              <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="min-w-0 flex-1 grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div className="space-y-2">
-                  <label className="text-xs font-medium">Produto</label>
-                  <SearchableSelect
-                    required
-                    options={productOptions}
-                    value={item.productId}
-                    onChange={val => updateItem(item.id, "productId", val)}
-                    placeholder="Selecione..."
-                  />
+                  <label className="block text-xs font-medium">Produto</label>
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <SearchableSelect
+                        required
+                        options={productOptions}
+                        value={item.productId}
+                        onChange={val => updateItem(item.id, "productId", val)}
+                        placeholder="Selecione..."
+                      />
+                    </div>
+                    <Button type="button" variant="outline" size="icon" className="h-11 w-11 shrink-0"
+                      aria-label="Escanear QR Code do produto" title="Escanear QR Code do produto"
+                      onClick={() => {
+                        if (!sourceLocationId) return toast.error("Selecione a origem antes de escanear o produto.")
+                        setScanningProductItemId(item.id)
+                      }}>
+                      <Camera className="h-5 w-5" />
+                    </Button>
+                  </div>
                 </div>
                 <div className="space-y-2">
-                  <label className="text-xs font-medium">Quantidade a mover</label>
-                  <p className="text-xs text-muted-foreground">Saldo na localização: {(balances.get(item.productId) ?? 0).toLocaleString("pt-BR")} · No almoxarifado: {(warehouseBalances.get(item.productId) ?? 0).toLocaleString("pt-BR")}</p>
+                  <label className="block text-xs font-medium">Quantidade a mover</label>
                   <DecimalInput min={0.0001} required value={item.quantity}
                     onValueChange={v => updateItem(item.id, "quantity", v)} />
+                  <p className="text-xs text-muted-foreground">Saldo na localização: {(balances.get(item.productId) ?? 0).toLocaleString("pt-BR")} · No almoxarifado: {(warehouseBalances.get(item.productId) ?? 0).toLocaleString("pt-BR")}</p>
                 </div>
               </div>
               {items.length > 1 && (
