@@ -45,6 +45,7 @@ model User {
   returnsCreated       MaterialReturn[]      @relation("ReturnCreator")
   returnsReceived      MaterialReturn[]      @relation("ReturnReceiver")
   
+  transfersRequested   StockTransfer[]       @relation("TransferRequester")
   transfersCreated     StockTransfer[]       @relation("TransferCreator")
   transfersCompleted   StockTransfer[]       @relation("TransferCompleter")
   
@@ -551,6 +552,9 @@ model MaterialReturnItem {
 }
 
 model StockTransfer {
+  requesterId             String?
+  requester               User? @relation("TransferRequester", fields: [requesterId], references: [id])
+  notes                   String? @db.Text
   id                      String              @id @default(uuid())
   transferNumber          String              @unique
   

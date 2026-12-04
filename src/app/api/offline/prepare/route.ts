@@ -48,7 +48,7 @@ export async function GET() {
 
   if (canAny(CATALOG_KEYS)) {
     const scopeIds = await getAccessibleWarehouseIds(session.userId)
-    const canSeeEmployees = canAny(['STOCK_EXIT', 'USER_VIEW', 'USER_MANAGE', 'INVENTORY_CREATE'])
+    const canSeeEmployees = canAny(['STOCK_TRANSFER', 'STOCK_EXIT', 'USER_VIEW', 'USER_MANAGE', 'INVENTORY_CREATE'])
 
     const [products, units, warehouses, locations, suppliers, categories, employees, worksites] = await Promise.all([
       db.product.findMany({
@@ -385,6 +385,7 @@ export async function GET() {
               sourceLocation: { select: { code: true } },
               destinationWarehouse: { select: { name: true } },
               destinationLocation: { select: { code: true } },
+              requester: { select: { name: true } },
               createdBy: { select: { name: true } },
               _count: { select: { items: true } },
             },
@@ -483,6 +484,8 @@ export async function GET() {
       transfers: transfers.map(t => ({
         id: t.id,
         transferNumber: t.transferNumber,
+        requesterName: t.requester?.name ?? null,
+        notes: t.notes,
         status: t.status,
         sourceWarehouseId: t.sourceWarehouseId,
         sourceWarehouseName: t.sourceWarehouse.name,

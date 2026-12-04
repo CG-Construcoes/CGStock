@@ -253,6 +253,8 @@ export interface LocalReceiptRecord {
 }
 
 export interface LocalTransferRecord {
+  requesterName?: string | null;
+  notes?: string | null;
   id: string;
   transferNumber: string;
   status: string;

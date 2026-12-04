@@ -38,6 +38,7 @@ const ACTION_LABELS: Record<string, string> = {
   STOCK_ADJUSTMENT: "Ajuste de estoque",
   STOCK_ADJUSTMENT_OFFLINE: "Ajuste de estoque (offline)",
   STOCK_QUICK_EDIT: "Edição rápida de saldo",
+  TRANSFER_CREATED: "Transferência criada",
   TRANSFER_CREATED_OFFLINE: "Transferência criada (offline)",
   USER_IMPORT: "Importação de usuários",
 }

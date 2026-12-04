@@ -582,6 +582,8 @@ export async function applyOfflineOperationLocally(
       ops.transfers.unshift({
         id: entityId,
         transferNumber: `TRF-OFF-${entityId.slice(0, 4).toUpperCase()}`,
+        requesterName: catalog?.employees?.find(e => e.id === payload.requesterId)?.name ?? null,
+        notes: typeof payload.notes === "string" ? payload.notes : null,
         status: "COMPLETED",
         sourceWarehouseId: sourceLoc?.warehouseId || "",
         sourceWarehouseName: warehousesById.get(sourceLoc?.warehouseId || "")?.name || "Origem",

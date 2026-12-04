@@ -44,7 +44,7 @@ export async function POST(req: NextRequest) {
       unitId: typeof i?.unitId === 'string' ? i.unitId : '',
       notes: typeof i?.notes === 'string' ? i.notes.slice(0, 500) : undefined
     }))
-    if (items.some(i => !i.productId || !i.unitId || !Number.isSafeInteger(i.quantity) || i.quantity <= 0)) {
+    if (items.some(i => !i.productId || !i.unitId || !Number.isFinite(i.quantity) || i.quantity <= 0)) {
       return NextResponse.json({ error: "Itens da transferência inválidos." }, { status: 400 })
     }
 
@@ -60,6 +60,18 @@ export async function POST(req: NextRequest) {
       await assertWarehouseAccess(destLoc.warehouseId, session.userId)
     } catch {
       return NextResponse.json({ error: "Sem acesso a um dos almoxarifados." }, { status: 403 })
+    }
+
+    const requesterId = typeof payload.requesterId === 'string' ? payload.requesterId : null
+    const notes = typeof payload.notes === 'string' ? payload.notes.trim() : null
+    if ((payload.version === 2 && !requesterId) || (notes && notes.length > 2000)) {
+      return NextResponse.json({ error: "Informe o solicitante e limite as observações a 2000 caracteres." }, { status: 400 })
+    }
+    if (requesterId && !await db.user.findFirst({ where: { id: requesterId, status: 'ACTIVE' }, select: { id: true } })) {
+      return NextResponse.json({ error: "Solicitante inválido ou inativo." }, { status: 400 })
+    }
+    if (payload.version === 2 && sourceLoc.warehouseId === destLoc.warehouseId) {
+      return NextResponse.json({ error: "Escolha outro almoxarifado de destino." }, { status: 400 })
     }
 
     const products = await db.product.findMany({
@@ -93,12 +105,14 @@ export async function POST(req: NextRequest) {
               destinationWarehouseId: destLoc.warehouseId,
               destinationLocationId,
               createdById: session.userId,
-              status: 'DRAFT'
+              status: 'DRAFT',
+              requesterId,
+              notes
             }
           })
           await executeStockTransfer(transfer.id, session.userId, items, tx)
           await tx.offlineSyncOperation.update({ where: { id: operation.id }, data: { resultId: transfer.id } })
-          await logAudit("TRANSFER_CREATED_OFFLINE", "StockTransfer", transfer.id, { transferNumber }, session.userId, tx)
+          await logAudit(payload.version === 2 ? "TRANSFER_CREATED" : "TRANSFER_CREATED_OFFLINE", "StockTransfer", transfer.id, { transferNumber }, session.userId, tx)
           return transfer.id
         })
         return NextResponse.json({ success: true, transferId, transferNumber })

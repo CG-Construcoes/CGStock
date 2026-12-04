@@ -18,16 +18,18 @@ export default async function NewTransferPage({
   const resolvedParams = await searchParams
   const error = resolvedParams?.error
   const scope = await warehouseScopeIds()
-  const [warehouses, products] = await Promise.all([
+  const [warehouses, products, employees, stocks] = await Promise.all([
     db.warehouse.findMany({ 
       where: { status: 'ACTIVE', id: { in: scope ?? undefined } },
-      select: { id: true, name: true, locations: { select: { id: true, code: true } } }
+      select: { id: true, name: true, locations: { where: { status: 'ACTIVE' }, select: { id: true, code: true } } }
     }),
     db.product.findMany({ 
       where: { status: 'ACTIVE' },
       select: { id: true, code: true, name: true, unitId: true },
       orderBy: { name: 'asc' }
-    })
+    }),
+    db.user.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true, employeeCode: true, qrToken: true, qrStatus: true }, orderBy: { name: 'asc' } }),
+    db.stock.findMany({ where: { warehouseId: { in: scope ?? undefined }, quantity: { gt: 0 } }, select: { productId: true, warehouseId: true, locationId: true, quantity: true } })
   ])
 
   return (
@@ -45,6 +47,8 @@ export default async function NewTransferPage({
           <TransferForm
             warehouses={JSON.parse(JSON.stringify(warehouses))}
             products={JSON.parse(JSON.stringify(products))}
+            employees={employees}
+            stocks={stocks.map(s => ({ ...s, quantity: Number(s.quantity) }))}
             userId={session.userId}
             sessionExpiresAt={new Date(session.expiresAt).toISOString()}
             error={error}

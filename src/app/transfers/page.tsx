@@ -42,6 +42,7 @@ export default async function TransfersPage(props: {
       destinationWarehouse: true,
       destinationLocation: true,
       createdBy: true,
+      requester: { select: { name: true } },
       _count: { select: { items: true } }
     }
   })
@@ -89,6 +90,8 @@ export default async function TransfersPage(props: {
                 <div className="flex justify-between items-start gap-2">
                   <div>
                     <span className="font-bold text-base text-foreground block">{trf.transferNumber}</span>
+                    {trf.requester && <p className="text-sm">Solicitante: {trf.requester.name}</p>}
+                    {trf.notes && <p className="text-sm text-muted-foreground break-words">{trf.notes}</p>}
                     <span className="text-xs text-muted-foreground">
                       {new Date(trf.createdAt).toLocaleDateString('pt-BR')} • {trf.createdBy.name}
                     </span>
@@ -148,7 +151,7 @@ export default async function TransfersPage(props: {
               ) : (
                 transfers.map(trf => (
                   <TableRow key={trf.id}>
-                    <TableCell className="font-medium">{trf.transferNumber}</TableCell>
+                    <TableCell className="font-medium">{trf.transferNumber}{trf.requester && <p className="text-xs">Solicitante: {trf.requester.name}</p>}{trf.notes && <p className="text-xs text-muted-foreground max-w-xs break-words">{trf.notes}</p>}</TableCell>
                     <TableCell>
                       <div className="font-medium">{trf.sourceLocation.code}</div>
                       <div className="text-xs text-muted-foreground">{trf.sourceWarehouse.name}</div>

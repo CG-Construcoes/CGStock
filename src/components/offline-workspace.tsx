@@ -273,6 +273,8 @@ export function OfflineWorkspace({
             <TransferForm
               userId={userId}
               sessionExpiresAt={sessionExpiresIso}
+              employees={catalog?.employees ?? []}
+              stocks={stockItems}
               warehouses={warehousesWithLocations}
               products={products.map((p) => ({
                 id: p.id,
@@ -1190,6 +1192,8 @@ export function OfflineWorkspace({
                 <div className="flex justify-between items-start">
                   <div>
                     <span className="font-bold text-foreground">{trf.transferNumber}</span>
+                    {trf.requesterName && <p className="text-sm">Solicitante: {trf.requesterName}</p>}
+                    {trf.notes && <p className="text-sm text-muted-foreground break-words">{trf.notes}</p>}
                     <p className="text-xs text-muted-foreground">
                       {new Date(trf.createdAt).toLocaleDateString("pt-BR")} • {trf.createdByName}
                     </p>

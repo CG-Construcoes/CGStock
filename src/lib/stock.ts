@@ -457,7 +457,8 @@ export async function executeStockTransfer(
         referenceId: transfer.id,
         documentNumber: transfer.transferNumber,
         reason: `Transferência para almoxarifado destino`,
-        notes: item.notes,
+        notes: transfer.notes || item.notes,
+        recipientUserId: transfer.requesterId,
         performedById: userId
       }, tx)
 
@@ -472,7 +473,8 @@ export async function executeStockTransfer(
         referenceId: transfer.id,
         documentNumber: transfer.transferNumber,
         reason: `Recebimento de transferência`,
-        notes: item.notes,
+        notes: transfer.notes || item.notes,
+        recipientUserId: transfer.requesterId,
         performedById: userId
       }, tx)
 

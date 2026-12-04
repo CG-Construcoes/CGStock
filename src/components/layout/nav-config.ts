@@ -156,6 +156,7 @@ export function getNavSections(user: NavUser): NavSection[] {
       items: requester ? [REQUESTS] : [
         { name: "Entradas", href: "/receipts", icon: ArrowDownToLine, description: "Registrar o que chegou", perm: "STOCK_ENTRY" },
         { name: "Saídas", href: "/issues", icon: ArrowUpFromLine, description: "Histórico do que saiu", perm: "STOCK_EXIT" },
+        { name: "Transferências", href: "/transfers", icon: ArrowRightLeft, description: "Transferir produtos entre almoxarifados", perm: "STOCK_TRANSFER" },
         { name: "Movimentações", href: "/movements", icon: ArrowRightLeft, description: "Tudo o que entrou e saiu", perm: "STOCK_VIEW" },
         { name: "Registrar Saída", href: "/quick-issue", icon: Zap, description: "Saída rápida de material para alguém", perm: "STOCK_EXIT" },
         { name: "Ferramentaria", href: "/tool-loans", icon: Repeat, description: "Inventário, QR Code e empréstimo de ferramentas", perm: "STOCK_EXIT" },
