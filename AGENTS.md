@@ -68,4 +68,6 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Planilha = saldo-alvo do almoxarifado. Cada diferença vira `StockMovement` ADJUSTMENT_IN/OUT com `referenceType='IMPORT'` e `referenceId` = lote (aparece no histórico e em Relatórios → Movimentações → tipo "Importação de planilha").
 - Ajustes `IMPORT` **não** vão para a exportação do Informakon (o saldo veio de lá; devolver duplicaria).
 - Quantidades com 4 casas (sem arredondar para inteiro); negativos viram 0. Cadastros duplicados com o mesmo código no almoxarifado somam um só saldo (principal = maior saldo).
+- Opção na revisão (desligada por padrão): descontar Entregas Rápidas desde uma data. Só usar se as saídas ainda NÃO foram lançadas no Informakon — na planilha do Mahay de 07/12 elas já estavam (88 de 117 itens batiam sem desconto).
+- Lógica de execução em `src/lib/import-execute.ts` (`runImportBatch`), reutilizável por script; a action só faz a autorização.
 - Itens novos: localização mais usada do almoxarifado, categoria "Geral", unidade da planilha. Itens já endereçados mantêm a localização; o nome é sobrescrito pelo da planilha.

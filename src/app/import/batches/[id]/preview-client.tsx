@@ -1,7 +1,7 @@
 "use client"
 
-import { useState, useEffect } from "react"
-import { useRouter } from "next/navigation"
+import { useState, useEffect, useTransition } from "react"
+import { useRouter, usePathname } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -22,8 +22,18 @@ function formatDuration(seconds: number): string {
   return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`
 }
 
-export function PreviewClient({ batch }: { batch: any }) {
+type DeliveriesOption = { deduct: boolean; since: string; defaultSince: string }
+
+export function PreviewClient({ batch, deliveries }: { batch: any; deliveries: DeliveriesOption }) {
   const router = useRouter()
+  const pathname = usePathname()
+  const [isRecalculating, startRecalculate] = useTransition()
+  const updateDeliveries = (next: { deduct: boolean; since: string }) => {
+    const params = new URLSearchParams()
+    if (next.deduct) params.set("entregas", "1")
+    params.set("desde", next.since)
+    startRecalculate(() => router.replace(`${pathname}?${params.toString()}`, { scroll: false }))
+  }
   const [rows, setRows] = useState<any[]>(batch.rows)
   const [batchStatus, setBatchStatus] = useState<string>(batch.status)
   const [isExecuting, setIsExecuting] = useState(false)
@@ -41,6 +51,7 @@ export function PreviewClient({ batch }: { batch: any }) {
   }, [batch.rows, batch.status])
 
   const pendingRows = rows.filter((r: any) => r.status === 'PENDING')
+  const deliveredTotalRows = rows.filter((r: any) => r.status === 'PENDING' && r.deliveredQty > 0).length
   const successRows = rows.filter((r: any) => r.status === 'SUCCESS')
   const errorRows = rows.filter((r: any) => r.status === 'ERROR')
   const isChange = (r: any) => r.status !== 'PENDING' || r.isNewProduct || r.diffQty !== 0 || r.currentName
@@ -67,7 +78,7 @@ export function PreviewClient({ batch }: { batch: any }) {
 
     for (let i = 0; i < totalToProcess; i += CHUNK_SIZE) {
       const chunkIds = toProcess.slice(i, i + CHUNK_SIZE).map((r: any) => r.id)
-      const result = await executeImportBatchAction(batch.id, chunkIds)
+      const result = await executeImportBatchAction(batch.id, chunkIds, { deduct: deliveries.deduct, since: deliveries.since })
 
       if (!result.success) {
         hasError = true
@@ -131,7 +142,7 @@ export function PreviewClient({ batch }: { batch: any }) {
           </div>
         </div>
         {batchStatus === 'STAGING' && (
-          <Button onClick={handleExecute} disabled={isExecuting || pendingRows.length === 0} className="min-w-44">
+          <Button onClick={handleExecute} disabled={isExecuting || isRecalculating || pendingRows.length === 0} className="min-w-44">
             {isExecuting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
             {isExecuting && progress
               ? `Importando (${progress.percentage}%)`
@@ -210,6 +221,52 @@ export function PreviewClient({ batch }: { batch: any }) {
         </Card>
       </div>
 
+      {batchStatus === 'STAGING' && (
+        <Card>
+          <CardContent className="py-4 space-y-3">
+            <label className="flex items-start gap-2 text-sm font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deliveries.deduct}
+                disabled={isExecuting || isRecalculating}
+                onChange={(e) => updateDeliveries({ deduct: e.target.checked, since: deliveries.since })}
+              />
+              <span>
+                Descontar Entregas Rápidas que ainda não foram lançadas no Informakon
+                <span className="block text-xs font-normal text-muted-foreground">
+                  Marque só se a planilha foi tirada antes de lançar essas saídas no Informakon. Se elas já estão lá, deixe desmarcado — senão a entrega é descontada duas vezes. O histórico das entregas nunca é apagado.
+                </span>
+              </span>
+            </label>
+            {deliveries.deduct && (
+              <div className="flex flex-wrap items-end gap-3 pl-6">
+                <label className="space-y-1 text-xs text-muted-foreground">
+                  Entregas feitas a partir de
+                  <input
+                    type="date"
+                    value={deliveries.since}
+                    disabled={isExecuting || isRecalculating}
+                    onChange={(e) => updateDeliveries({ deduct: true, since: e.target.value })}
+                    className="mt-1 block h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                  />
+                </label>
+                {deliveries.since && (
+                  <Button type="button" variant="ghost" size="sm" disabled={isExecuting || isRecalculating} onClick={() => updateDeliveries({ deduct: true, since: "" })}>
+                    Desde o início
+                  </Button>
+                )}
+                <p className="text-xs text-muted-foreground pb-2">
+                  {isRecalculating ? <Loader2 className="inline h-3.5 w-3.5 animate-spin" /> : `${formatNumber(deliveredTotalRows)} item(ns) com entregas descontadas.`}
+                  {" "}Use a data em que a planilha foi tirada do Informakon
+                  {deliveries.defaultSince ? ` (padrão: última importação, ${deliveries.defaultSince.split('-').reverse().join('/')})` : ""}.
+                </p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       <Card>
         <CardHeader className="flex flex-row items-center justify-between py-4">
           <CardTitle>Linhas da Planilha</CardTitle>
@@ -260,7 +317,14 @@ export function PreviewClient({ batch }: { batch: any }) {
                           formatNumber(row.currentQty ?? 0)
                         )}
                       </TableCell>
-                      <TableCell className="text-right font-semibold">{formatNumber(row.quantity)}</TableCell>
+                      <TableCell className="text-right font-semibold">
+                        {formatNumber(row.quantity)}
+                        {row.status === 'PENDING' && row.deliveredQty > 0 && (
+                          <p className="text-[11px] font-normal text-sky-600 whitespace-nowrap">
+                            − {formatNumber(row.deliveredQty)} entregues = {formatNumber(row.targetQty)}
+                          </p>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right">
                         {row.status === 'SUCCESS' ? (
                           <span className="text-xs text-muted-foreground">Sincronizado</span>

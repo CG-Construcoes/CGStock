@@ -3,15 +3,23 @@ import { warehouseScopeIds } from "@/lib/dal"
 import { notFound } from "next/navigation"
 import { requirePermissionPage } from "@/lib/permissions"
 import { PreviewClient } from "./preview-client"
-import { importTargetQuantity, pickPrimaryProduct, roundQty } from "@/lib/import-parser"
+import { importTargetAfterDeliveries, pickPrimaryProduct, roundQty } from "@/lib/import-parser"
+import { defaultDeliveriesSince, normalizeSince, quickIssueTotalsByCode } from "@/lib/import-deliveries"
 
 export const metadata = {
   title: "Preview de Importação | CGStock",
 }
 
-export default async function ImportPreviewPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ImportPreviewPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>
+  searchParams: Promise<{ entregas?: string; desde?: string }>
+}) {
   await requirePermissionPage('CONFIG_MANAGE')
   const resolvedParams = await params
+  const query = await searchParams
 
   const scope = await warehouseScopeIds()
   const batch = await db.importBatch.findFirst({
@@ -59,10 +67,23 @@ export default async function ImportPreviewPage({ params }: { params: Promise<{ 
     stockByCode.set(code, { qty, name: pickPrimaryProduct(group).name, duplicates: group.length })
   }
 
+  // Opcional: descontar Entregas Rápidas que a planilha ainda não conhece. Desligado por padrão —
+  // quando as saídas já foram lançadas no Informakon, descontar contaria a entrega duas vezes.
+  const defaultSince = batch.warehouseId ? await defaultDeliveriesSince(batch.warehouseId) : ""
+  const deliveries = {
+    deduct: query.entregas === "1",
+    since: query.desde === undefined ? defaultSince : normalizeSince(query.desde),
+    defaultSince,
+  }
+  const deliveredByCode = batch.warehouseId
+    ? await quickIssueTotalsByCode(batch.warehouseId, productCodes, deliveries)
+    : new Map<string, number>()
+
   const serializedBatch = {
     ...batch,
     rows: batch.rows.map((row) => {
-      const targetQty = importTargetQuantity(row.quantity)
+      const deliveredQty = deliveredByCode.get(row.productCode) ?? 0
+      const targetQty = importTargetAfterDeliveries(row.quantity, deliveredQty)
       const existing = stockByCode.get(row.productCode)
       const currentQty = existing?.qty ?? 0
       return {
@@ -74,10 +95,11 @@ export default async function ImportPreviewPage({ params }: { params: Promise<{ 
         isNewProduct: !existing,
         currentName: existing && existing.name !== row.productName ? existing.name : null,
         duplicates: existing?.duplicates ?? 0,
+        deliveredQty,
         unitCost: row.unitCost !== null ? Number(row.unitCost) : null,
       }
     }),
   }
 
-  return <PreviewClient batch={serializedBatch} />
+  return <PreviewClient batch={serializedBatch} deliveries={deliveries} />
 }

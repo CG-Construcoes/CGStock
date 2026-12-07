@@ -177,3 +177,12 @@ export function pickPrimaryProduct<T extends { createdAt: Date; stocks: { quanti
   const total = (p: T) => p.stocks.reduce((sum, s) => sum + Number(s.quantity), 0)
   return [...products].sort((a, b) => total(b) - total(a) || a.createdAt.getTime() - b.createdAt.getTime())[0]
 }
+
+/**
+ * Saldo-alvo descontando as Entregas Rápidas feitas no CGStock que a planilha
+ * (extraída do Informakon) ainda não conhece — assim a importação não
+ * "devolve" ao estoque o que já foi entregue.
+ */
+export function importTargetAfterDeliveries(raw: unknown, delivered: number): number {
+  return Math.max(0, roundQty(importTargetQuantity(raw) - Math.max(0, delivered)))
+}

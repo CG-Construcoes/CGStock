@@ -5,7 +5,7 @@ vi.mock("@/lib/dal", () => ({ assertWarehouseAccess: vi.fn() }))
 vi.mock("@/lib/audit", () => ({ logAudit: vi.fn() }))
 vi.mock("@/lib/stock", () => ({ createStockMovement: vi.fn().mockResolvedValue({ movement: { id: "mov" } }) }))
 
-const state = vi.hoisted(() => ({ rows: [] as any[], products: [] as any[], stocks: [] as any[] }))
+const state = vi.hoisted(() => ({ rows: [] as any[], products: [] as any[], stocks: [] as any[], deliveries: [] as any[] }))
 
 vi.mock("@/lib/db", () => {
   const tx = {
@@ -34,6 +34,10 @@ vi.mock("@/lib/db", () => {
         findMany: vi.fn(async ({ where }: any) => state.products.filter(p => where.code.in.includes(p.code))),
         createMany: vi.fn(),
       },
+      stockMovement: {
+        findMany: vi.fn(async ({ where }: any) => state.deliveries
+          .filter(d => where.product.code.in.includes(d.product.code) && (!where.createdAt || d.createdAt >= where.createdAt.gte))),
+      },
       $transaction: vi.fn(async (fn: any) => fn(tx)),
     },
   }
@@ -41,7 +45,7 @@ vi.mock("@/lib/db", () => {
 
 import { createStockMovement } from "@/lib/stock"
 import { executeImportBatchAction } from "@/app/import/actions"
-import { importTargetQuantity, pickPrimaryProduct } from "@/lib/import-parser"
+import { importTargetAfterDeliveries, importTargetQuantity, pickPrimaryProduct } from "@/lib/import-parser"
 
 const row = (code: string, quantity: number, productName = "Produto") => ({ id: `r-${code}`, productCode: code, productName, quantity, unitCost: null, status: "PENDING" })
 const product = (id: string, code: string, defaultLocationId: string, createdAt = "2026-11-01") =>
@@ -49,7 +53,7 @@ const product = (id: string, code: string, defaultLocationId: string, createdAt 
 
 beforeEach(() => {
   vi.clearAllMocks()
-  state.rows = []; state.products = []; state.stocks = []
+  state.rows = []; state.products = []; state.stocks = []; state.deliveries = []
 })
 
 describe("importação de planilha", () => {
@@ -108,5 +112,43 @@ describe("importação de planilha", () => {
       ["a01", "ADJUSTMENT_OUT", 20],
       ["cor03", "ADJUSTMENT_OUT", 2],
     ])
+  })
+
+  it("desconta da planilha as Entregas Rápidas que o Informakon ainda não conhece", async () => {
+    // Sistema: 12 (já com as entregas); planilha do Informakon: 82; entregues no CGStock: 67 → alvo 15
+    state.stocks = [{ id: "s1", productId: "calca", locationId: "a01", quantity: 12 }]
+    state.products = [product("calca", "027854-000", "a01")]
+    state.rows = [row("027854-000", 82)]
+    state.deliveries = [
+      { quantity: -60, createdAt: new Date("2026-11-10T12:00:00Z"), product: { code: "027854-000" } },
+      { quantity: -7, createdAt: new Date("2026-11-20T12:00:00Z"), product: { code: "027854-000" } },
+    ]
+
+    const res = await executeImportBatchAction("batch", undefined, { deduct: true, since: "" })
+
+    expect(createStockMovement).toHaveBeenCalledWith(expect.objectContaining({ type: "ADJUSTMENT_IN", quantity: 3 }), expect.anything())
+    expect(res.rowResults?.[0].errorMessage).toContain("entregas rápidas 67")
+  })
+
+  it("respeita a data de corte e a opção de não descontar", async () => {
+    state.stocks = [{ id: "s1", productId: "calca", locationId: "a01", quantity: 12 }]
+    state.products = [product("calca", "027854-000", "a01")]
+    state.rows = [row("027854-000", 82)]
+    state.deliveries = [
+      { quantity: -60, createdAt: new Date("2026-11-10T12:00:00Z"), product: { code: "027854-000" } },
+      { quantity: -7, createdAt: new Date("2026-11-20T12:00:00Z"), product: { code: "027854-000" } },
+    ]
+
+    await executeImportBatchAction("batch", undefined, { deduct: true, since: "2026-11-15" })
+    expect(vi.mocked(createStockMovement).mock.calls[0][0].quantity).toBe(63) // 82 − 7 − 12
+
+    vi.mocked(createStockMovement).mockClear()
+    await executeImportBatchAction("batch", undefined, { deduct: false, since: "" })
+    expect(vi.mocked(createStockMovement).mock.calls[0][0].quantity).toBe(70) // 82 − 12
+  })
+
+  it("entregas maiores que a planilha zeram o alvo", () => {
+    expect(importTargetAfterDeliveries(10, 15)).toBe(0)
+    expect(importTargetAfterDeliveries(3769.8325, 403.2)).toBe(3366.6325)
   })
 })
