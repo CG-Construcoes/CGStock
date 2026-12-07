@@ -21,7 +21,7 @@ vi.mock("@/lib/db", () => {
         findUnique: vi.fn(async () => ({ id: "batch", warehouseId: "mahay", status: "STAGING", rows: state.rows })),
         update: vi.fn(),
       },
-      importBatchRow: { update: vi.fn(), count: vi.fn().mockResolvedValue(0) },
+      importBatchRow: { update: vi.fn(), updateMany: vi.fn(), count: vi.fn().mockResolvedValue(0) },
       warehouseLocation: {
         findMany: vi.fn().mockResolvedValue([
           { id: "a01", status: "ACTIVE", _count: { stocks: 43 } },
@@ -38,12 +38,13 @@ vi.mock("@/lib/db", () => {
         findMany: vi.fn(async ({ where }: any) => state.deliveries
           .filter(d => where.product.code.in.includes(d.product.code) && (!where.createdAt || d.createdAt >= where.createdAt.gte))),
       },
-      $transaction: vi.fn(async (fn: any) => fn(tx)),
+      $transaction: vi.fn(async (arg: any) => (Array.isArray(arg) ? Promise.all(arg) : arg(tx))),
     },
   }
 })
 
 import { createStockMovement } from "@/lib/stock"
+import { db } from "@/lib/db"
 import { executeImportBatchAction } from "@/app/import/actions"
 import { importTargetAfterDeliveries, importTargetQuantity, pickPrimaryProduct } from "@/lib/import-parser"
 
@@ -145,6 +146,35 @@ describe("importação de planilha", () => {
     vi.mocked(createStockMovement).mockClear()
     await executeImportBatchAction("batch", undefined, { deduct: false, since: "" })
     expect(vi.mocked(createStockMovement).mock.calls[0][0].quantity).toBe(70) // 82 − 12
+  })
+
+  it("linhas sem alteração não abrem transação e são fechadas num único UPDATE", async () => {
+    state.stocks = [
+      { id: "s1", productId: "p1", locationId: "a01", quantity: 10 },
+      { id: "s2", productId: "p2", locationId: "a01", quantity: 5 },
+    ]
+    state.products = [product("p1", "000001-000", "a01"), product("p2", "000002-000", "a01")]
+    state.rows = [row("000001-000", 10), row("000002-000", 7)]
+
+    const res = await executeImportBatchAction("batch")
+
+    expect(db.importBatchRow.updateMany).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(db.importBatchRow.updateMany).mock.calls[0][0]).toMatchObject({ where: { id: { in: ["r-000001-000"] } }, data: { status: "SUCCESS" } })
+    expect(db.importBatchRow.update).toHaveBeenCalledTimes(1)
+    expect(createStockMovement).toHaveBeenCalledTimes(1)
+    expect(res.rowResults).toHaveLength(2)
+    expect(res.processed).toBe(2)
+  })
+
+  it("custo diferente ainda passa pela atualização mesmo com saldo igual", async () => {
+    state.stocks = [{ id: "s1", productId: "p1", locationId: "a01", quantity: 10 }]
+    state.products = [product("p1", "000001-000", "a01")]
+    state.rows = [{ ...row("000001-000", 10), unitCost: 3.5 }]
+
+    await executeImportBatchAction("batch")
+
+    expect(db.importBatchRow.updateMany).not.toHaveBeenCalled()
+    expect(db.importBatchRow.update).toHaveBeenCalledTimes(1)
   })
 
   it("entregas maiores que a planilha zeram o alvo", () => {

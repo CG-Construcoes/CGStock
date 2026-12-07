@@ -181,10 +181,39 @@ export async function runImportBatch(
   const rowResults: { id: string; status: 'SUCCESS' | 'ERROR'; errorMessage?: string | null }[] = []
   const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 4 })
 
-  // Process rows with controlled concurrency for fast throughput
-  const CONCURRENCY = 10
-  for (let i = 0; i < rowsToProcess.length; i += CONCURRENCY) {
-    const slice = rowsToProcess.slice(i, i + CONCURRENCY)
+  // Linhas sem nenhuma mudança (saldo, nome e custo iguais) não abrem transação:
+  // só são marcadas como "Mantido" num único UPDATE.
+  const isUnchanged = (row: (typeof rowsToProcess)[number]) => {
+    const group = productsByCode.get(row.productCode)
+    if (!group?.length) return false
+    const product = pickPrimaryProduct(group)
+    const stocks = group.flatMap(p => p.stocks)
+    if (stocks.length === 0 || !product.defaultLocationId) return false
+    const currentQty = roundQty(stocks.reduce((sum, s) => sum + Number(s.quantity), 0))
+    const targetQty = importTargetAfterDeliveries(row.quantity, deliveredByCode.get(row.productCode) ?? 0)
+    if (roundQty(targetQty - currentQty) !== 0) return false
+    if (row.productName && row.productName !== 'N/A' && row.productName !== product.name) return false
+    const cost = row.unitCost != null ? Number(row.unitCost) : null
+    return !(cost != null && cost > 0 && (product.averageCost == null || Math.abs(Number(product.averageCost) - cost) > 0.0001))
+  }
+  const unchangedRows = rowsToProcess.filter(isUnchanged)
+  const unchangedIds = new Set(unchangedRows.map(r => r.id))
+  const changedRows = rowsToProcess.filter(r => !unchangedIds.has(r.id))
+  const UNCHANGED_MESSAGE = "Mantido (estoque já igual à planilha)"
+  if (unchangedRows.length > 0) {
+    await db.importBatchRow.updateMany({
+      where: { id: { in: unchangedRows.map(r => r.id) } },
+      data: { status: 'SUCCESS', errorMessage: UNCHANGED_MESSAGE },
+    })
+    unchangedRows.forEach(r => rowResults.push({ id: r.id, status: 'SUCCESS', errorMessage: UNCHANGED_MESSAGE }))
+    successCount += unchangedRows.length
+  }
+
+  // Concorrência baixa: cada linha segura uma conexão (transação) do pool
+  const CONCURRENCY = 5
+  const changedResults: typeof rowResults = []
+  for (let i = 0; i < changedRows.length; i += CONCURRENCY) {
+    const slice = changedRows.slice(i, i + CONCURRENCY)
     await Promise.all(slice.map(async (row) => {
       try {
         if (!row.productCode || row.productCode === 'N/A') {
@@ -299,10 +328,10 @@ export async function runImportBatch(
           }
         }, { timeout: 30000 })
 
-        rowResults.push({ id: row.id, status: 'SUCCESS', errorMessage: actionMessage + deliveriesNote })
+        changedResults.push({ id: row.id, status: 'SUCCESS', errorMessage: actionMessage + deliveriesNote })
         successCount++
       } catch (err: any) {
-        rowResults.push({
+        changedResults.push({
           id: row.id,
           status: 'ERROR',
           errorMessage: err.message || "Erro desconhecido"
@@ -312,14 +341,16 @@ export async function runImportBatch(
   }
 
   // Persist status and sync messages for all processed rows
-  await Promise.all(
-    rowResults.map(item =>
+  // (em sequência numa só conexão — disparar tudo em paralelo esgotava as conexões do MariaDB)
+  if (changedResults.length > 0) {
+    await db.$transaction(changedResults.map(item =>
       db.importBatchRow.update({
         where: { id: item.id },
         data: { status: item.status, errorMessage: item.errorMessage }
       })
-    )
-  )
+    ))
+  }
+  rowResults.push(...changedResults)
 
   // Check if all rows are done
   const remainingPending = await db.importBatchRow.count({

@@ -49,6 +49,7 @@ export default async function ImportPreviewPage({
         select: {
           code: true,
           name: true,
+          averageCost: true,
           createdAt: true,
           stocks: {
             where: { warehouseId: batch.warehouseId },
@@ -61,10 +62,11 @@ export default async function ImportPreviewPage({
   // Mesma regra da execução: cadastros duplicados do mesmo código somam um só saldo
   const groups = new Map<string, typeof existingProducts>()
   for (const p of existingProducts) groups.set(p.code, [...(groups.get(p.code) ?? []), p])
-  const stockByCode = new Map<string, { qty: number; name: string; duplicates: number }>()
+  const stockByCode = new Map<string, { qty: number; name: string; averageCost: number | null; duplicates: number }>()
   for (const [code, group] of groups) {
     const qty = roundQty(group.reduce((sum, p) => sum + p.stocks.reduce((s, st) => s + Number(st.quantity), 0), 0))
-    stockByCode.set(code, { qty, name: pickPrimaryProduct(group).name, duplicates: group.length })
+    const primary = pickPrimaryProduct(group)
+    stockByCode.set(code, { qty, name: primary.name, averageCost: primary.averageCost != null ? Number(primary.averageCost) : null, duplicates: group.length })
   }
 
   // Opcional: descontar Entregas Rápidas que a planilha ainda não conhece. Desligado por padrão —
@@ -86,6 +88,7 @@ export default async function ImportPreviewPage({
       const targetQty = importTargetAfterDeliveries(row.quantity, deliveredQty)
       const existing = stockByCode.get(row.productCode)
       const currentQty = existing?.qty ?? 0
+      const unitCost = row.unitCost !== null ? Number(row.unitCost) : null
       return {
         ...row,
         quantity: Number(row.quantity),
@@ -96,7 +99,9 @@ export default async function ImportPreviewPage({
         currentName: existing && existing.name !== row.productName ? existing.name : null,
         duplicates: existing?.duplicates ?? 0,
         deliveredQty,
-        unitCost: row.unitCost !== null ? Number(row.unitCost) : null,
+        unitCost,
+        // Mesma regra da execução: custo informado e diferente do custo médio atual também é alteração
+        costChanged: !!existing && unitCost != null && unitCost > 0 && (existing.averageCost == null || Math.abs(existing.averageCost - unitCost) > 0.0001),
       }
     }),
   }

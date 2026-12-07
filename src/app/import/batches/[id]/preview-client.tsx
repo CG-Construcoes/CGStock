@@ -54,38 +54,19 @@ export function PreviewClient({ batch, deliveries }: { batch: any; deliveries: D
   const deliveredTotalRows = rows.filter((r: any) => r.status === 'PENDING' && r.deliveredQty > 0).length
   const successRows = rows.filter((r: any) => r.status === 'SUCCESS')
   const errorRows = rows.filter((r: any) => r.status === 'ERROR')
-  const isChange = (r: any) => r.status !== 'PENDING' || r.isNewProduct || r.diffQty !== 0 || r.currentName
+  const isPendingChange = (r: any) => r.isNewProduct || r.diffQty !== 0 || r.currentName || r.costChanged
+  const isChange = (r: any) => r.status !== 'PENDING' || isPendingChange(r)
   const changeRows = rows.filter(isChange)
+  const pendingChangeRows = pendingRows.filter(isPendingChange)
   const visibleRows = onlyChanges ? changeRows : rows
 
-  const handleExecute = async () => {
-    const toProcess = rows.filter((r: any) => r.status === 'PENDING')
-    if (toProcess.length === 0) return
-
-    setIsExecuting(true)
-    const totalToProcess = toProcess.length
-    const CHUNK_SIZE = 100
-    const startTime = Date.now()
-    let processedSoFar = 0
-    let hasError = false
-
-    setProgress({
-      processed: 0,
-      total: totalToProcess,
-      percentage: 0,
-      estimatedSecondsRemaining: null,
-    })
-
-    for (let i = 0; i < totalToProcess; i += CHUNK_SIZE) {
-      const chunkIds = toProcess.slice(i, i + CHUNK_SIZE).map((r: any) => r.id)
-      const result = await executeImportBatchAction(batch.id, chunkIds, { deduct: deliveries.deduct, since: deliveries.since })
-
+  const runChunk = async (rowIds?: string[]) => {
+    try {
+      const result = await executeImportBatchAction(batch.id, rowIds, { deduct: deliveries.deduct, since: deliveries.since })
       if (!result.success) {
-        hasError = true
         toast.error(result.error || "Erro ao executar importação.")
-        break
+        return null
       }
-
       if (result.rowResults && result.rowResults.length > 0) {
         const resultMap = new Map(result.rowResults.map((r: any) => [r.id, r]))
         setRows(prev =>
@@ -102,6 +83,40 @@ export function PreviewClient({ batch, deliveries }: { batch: any; deliveries: D
             }
           })
         )
+      }
+      return result
+    } catch {
+      toast.error("Falha de comunicação com o servidor. O que já foi processado está salvo — tente confirmar de novo para continuar.")
+      return null
+    }
+  }
+
+  // Só as linhas que mudam passam pelo ajuste (com progresso); as iguais são
+  // fechadas no fim numa única chamada, que também conclui o lote.
+  const handleExecute = async () => {
+    if (pendingRows.length === 0) return
+    const toProcess = pendingChangeRows
+
+    setIsExecuting(true)
+    const totalToProcess = toProcess.length
+    const CHUNK_SIZE = 50
+    const startTime = Date.now()
+    let processedSoFar = 0
+    let hasError = false
+
+    setProgress({
+      processed: 0,
+      total: totalToProcess,
+      percentage: 0,
+      estimatedSecondsRemaining: null,
+    })
+
+    for (let i = 0; i < totalToProcess; i += CHUNK_SIZE) {
+      const chunkIds = toProcess.slice(i, i + CHUNK_SIZE).map((r: any) => r.id)
+      const result = await runChunk(chunkIds)
+      if (!result) {
+        hasError = true
+        break
       }
 
       processedSoFar = Math.min(i + chunkIds.length, totalToProcess)
@@ -121,6 +136,13 @@ export function PreviewClient({ batch, deliveries }: { batch: any; deliveries: D
       if (result.completed) {
         setBatchStatus('COMPLETED')
       }
+    }
+
+    if (!hasError) {
+      setProgress(prev => prev && { ...prev, percentage: 100, estimatedSecondsRemaining: 0 })
+      const result = await runChunk()
+      if (!result) hasError = true
+      else if (result.completed) setBatchStatus('COMPLETED')
     }
 
     setIsExecuting(false)
@@ -146,7 +168,7 @@ export function PreviewClient({ batch, deliveries }: { batch: any; deliveries: D
             {isExecuting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CheckCircle2 className="h-4 w-4 mr-2" />}
             {isExecuting && progress
               ? `Importando (${progress.percentage}%)`
-              : "Confirmar Importação"}
+              : `Confirmar Importação (${formatNumber(pendingChangeRows.length)} ${pendingChangeRows.length === 1 ? "alteração" : "alterações"})`}
           </Button>
         )}
       </div>
@@ -158,7 +180,9 @@ export function PreviewClient({ batch, deliveries }: { batch: any; deliveries: D
               <div className="flex items-center gap-2 font-medium">
                 <Loader2 className="h-4 w-4 animate-spin text-primary" />
                 <span>
-                  Processando linhas da importação ({formatNumber(progress.processed)} de {formatNumber(progress.total)})
+                  {progress.processed >= progress.total
+                    ? "Finalizando: marcando os itens sem alteração..."
+                    : `Aplicando alterações (${formatNumber(progress.processed)} de ${formatNumber(progress.total)})`}
                 </span>
               </div>
               <div className="flex items-center gap-4 text-xs text-muted-foreground">

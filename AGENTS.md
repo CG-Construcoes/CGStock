@@ -71,3 +71,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Opção na revisão (desligada por padrão): descontar Entregas Rápidas desde uma data. Só usar se as saídas ainda NÃO foram lançadas no Informakon — na planilha do Mahay de 07/12 elas já estavam (88 de 117 itens batiam sem desconto).
 - Lógica de execução em `src/lib/import-execute.ts` (`runImportBatch`), reutilizável por script; a action só faz a autorização.
 - Itens novos: localização mais usada do almoxarifado, categoria "Geral", unidade da planilha. Itens já endereçados mantêm a localização; o nome é sobrescrito pelo da planilha.
+- Execução: linhas sem alteração (saldo, nome e custo iguais) são fechadas num único `updateMany` como "Mantido", sem transação. O botão processa só as alterações (lotes de 50, concorrência 5) e uma chamada final fecha o restante e conclui o lote.
+
+# Pool de conexões (Hostinger)
+
+- MariaDB da Hostinger: `max_user_connections=75`, `wait_timeout=20`. O host reporta dezenas de CPUs e o pool padrão do Prisma (2×CPU+1) passava do limite → 500 em rajadas. `src/lib/db.ts` força `connection_limit=10` quando a URL não define. Nunca disparar centenas de queries em `Promise.all` — usar `$transaction([...])` ou `updateMany`.
