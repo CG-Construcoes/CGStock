@@ -7,10 +7,11 @@ export const KIND_FILTERS: Record<string, { label: string; where: Prisma.StockMo
   EXIT: { label: "Saída", where: { type: "EXIT", OR: [{ referenceType: null }, { referenceType: { not: "TOOL_LOAN" } }] } },
   TOOL_LOAN: { label: "Saída — Ferramentaria", where: { type: "EXIT", referenceType: "TOOL_LOAN" } },
   RETURN: { label: "Devolução", where: { type: "RETURN" } },
-  ADJUSTMENT_IN: { label: "Ajuste (+)", where: { type: "ADJUSTMENT_IN", OR: [{ referenceType: null }, { referenceType: { notIn: ["CORRECTION", "QUICK_EDIT"] } }] } },
-  ADJUSTMENT_OUT: { label: "Ajuste (-)", where: { type: "ADJUSTMENT_OUT", OR: [{ referenceType: null }, { referenceType: { notIn: ["CORRECTION", "QUICK_EDIT"] } }] } },
+  ADJUSTMENT_IN: { label: "Ajuste (+)", where: { type: "ADJUSTMENT_IN", OR: [{ referenceType: null }, { referenceType: { notIn: ["CORRECTION", "QUICK_EDIT", "IMPORT"] } }] } },
+  ADJUSTMENT_OUT: { label: "Ajuste (-)", where: { type: "ADJUSTMENT_OUT", OR: [{ referenceType: null }, { referenceType: { notIn: ["CORRECTION", "QUICK_EDIT", "IMPORT"] } }] } },
   CORRECTION: { label: "Correção", where: { referenceType: "CORRECTION" } },
   QUICK_EDIT: { label: "Edição rápida", where: { referenceType: "QUICK_EDIT" } },
+  IMPORT: { label: "Importação de planilha", where: { referenceType: "IMPORT" } },
   EDIT: { label: "Edição de produto", where: { type: "EDIT" } },
   TRANSFER: { label: "Transferência", where: { type: { in: ["TRANSFER_IN", "TRANSFER_OUT"] } } },
 }

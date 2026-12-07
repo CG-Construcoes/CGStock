@@ -42,6 +42,8 @@ type Classification = { kind: InformakonKind; movType: string; docType: string }
 
 /** Mapeamento tipo CGStock → (planilha, Cód. Tipo de Movimento, Tipo Doc.) */
 export function classifyMovement(type: string, referenceType: string | null): Classification | null {
+  // Ajustes de importação trazem o saldo do próprio Informakon: devolvê-los duplicaria o estoque lá
+  if (referenceType === "IMPORT") return null
   const isCorrection = referenceType === "CORRECTION"
   switch (type) {
     case "ENTRY": return { kind: "entradas", movType: "C", docType: "NF" }

@@ -35,6 +35,11 @@ describe("informakon-export", () => {
     expect(formatBrazilDate(new Date("2026-11-21T01:30:00Z"))).toBe("20/11/2026")
   })
 
+  it("não devolve ao Informakon os ajustes vindos de importação de planilha", () => {
+    expect(classifyMovement("ADJUSTMENT_IN", "IMPORT")).toBeNull()
+    expect(classifyMovement("ADJUSTMENT_OUT", "IMPORT")).toBeNull()
+  })
+
   it("mapeia os tipos de movimento", () => {
     expect(classifyMovement("ENTRY", "RECEIPT")).toEqual({ kind: "entradas", movType: "C", docType: "NF" })
     expect(classifyMovement("ADJUSTMENT_IN", "INVENTORY_ADJUSTMENT")).toEqual({ kind: "entradas", movType: "I", docType: "AE" })

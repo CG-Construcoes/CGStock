@@ -4,6 +4,8 @@ import { db } from "@/lib/db"
 import { requireActionPermission } from "@/lib/action-guard"
 import { assertWarehouseAccess } from "@/lib/dal"
 import { logAudit } from "@/lib/audit"
+import { createStockMovement } from "@/lib/stock"
+import { IMPORT_REFERENCE, importTargetQuantity, pickPrimaryProduct, roundQty } from "@/lib/import-parser"
 
 export async function createImportBatchAction(warehouseId: string, rows: any[]) {
   const session = await requireActionPermission('CONFIG_MANAGE')
@@ -60,12 +62,17 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
 
   const warehouseId = batch.warehouseId
 
-  // Get default location for this warehouse
-  let defaultLocation = await db.warehouseLocation.findFirst({
-    where: { warehouseId }
+  // Itens novos vão para a localização mais usada do almoxarifado (ex.: o corredor principal);
+  // itens já endereçados continuam na localização do próprio produto.
+  const warehouseLocations = await db.warehouseLocation.findMany({
+    where: { warehouseId },
+    select: { id: true, status: true, _count: { select: { stocks: true } } },
   })
+  let locationId = warehouseLocations
+    .filter(l => l.status === 'ACTIVE')
+    .sort((a, b) => b._count.stocks - a._count.stocks)[0]?.id ?? warehouseLocations[0]?.id
 
-  if (!defaultLocation) {
+  if (!locationId) {
     const warehouse = await db.warehouse.findUnique({ where: { id: warehouseId } })
     const baseCode = warehouse ? warehouse.code : "ALM"
     let locCode = `${baseCode}-GERAL`
@@ -74,7 +81,7 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
       locCode = `${baseCode}-GERAL-${Date.now().toString().slice(-4)}`
     }
 
-    defaultLocation = await db.warehouseLocation.create({
+    const created = await db.warehouseLocation.create({
       data: {
         warehouseId,
         code: locCode,
@@ -83,14 +90,14 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
         status: "ACTIVE"
       }
     })
+    locationId = created.id
   }
+  const warehouseLocationIds = new Set([...warehouseLocations.map(l => l.id), locationId])
 
-  const locationId = defaultLocation.id
-
-  // Get product categories/units just in case we need to create products
+  // Categoria/unidade usadas quando a planilha não informa (produtos novos)
   const [defaultCategory, defaultUnit] = await Promise.all([
-    db.productCategory.findFirst(),
-    db.productUnit.findFirst()
+    db.productCategory.findFirst({ where: { name: 'Geral' } }).then(c => c ?? db.productCategory.findFirst({ orderBy: { createdAt: 'asc' } })),
+    db.productUnit.findFirst({ where: { code: 'UN' } }).then(u => u ?? db.productUnit.findFirst()),
   ])
 
   const rowsToProcess = batch.rows
@@ -107,28 +114,29 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
     return { success: true, processed: 0, rowResults: [], completed: remainingPending === 0 }
   }
 
-  // Pre-fetch existing products for all codes in this chunk (isolado por almoxarifado)
+  // Produtos já existentes neste almoxarifado, agrupados por código (pode haver cadastro duplicado)
   const productCodes = Array.from(new Set(rowsToProcess.map(r => r.productCode).filter(Boolean)))
-  const [existingProducts, warehouseLocations] = await Promise.all([
-    db.product.findMany({
-      where: {
-        code: { in: productCodes },
-        OR: [
-          { stocks: { some: { warehouseId } } },
-          { defaultLocation: { warehouseId } }
-        ]
-      }
-    }),
-    db.warehouseLocation.findMany({
-      where: { warehouseId },
-      select: { id: true }
-    })
-  ])
-  const warehouseLocationIds = new Set(warehouseLocations.map(l => l.id))
-  const productMap = new Map(existingProducts.map(p => [p.code, p]))
+  const productInclude = { stocks: { where: { warehouseId }, select: { quantity: true } } }
+  const existingProducts = await db.product.findMany({
+    where: {
+      code: { in: productCodes },
+      OR: [
+        { stocks: { some: { warehouseId } } },
+        { defaultLocation: { warehouseId } }
+      ]
+    },
+    include: productInclude,
+  })
+  const productsByCode = new Map<string, typeof existingProducts>()
+  const addProduct = (p: (typeof existingProducts)[number]) => {
+    const group = productsByCode.get(p.code)
+    if (group) group.push(p)
+    else productsByCode.set(p.code, [p])
+  }
+  existingProducts.forEach(addProduct)
 
   // Create missing products in bulk if needed (exclusivos deste almoxarifado)
-  const missingCodes = productCodes.filter(code => !productMap.has(code))
+  const missingCodes = productCodes.filter(code => !productsByCode.has(code))
   if (missingCodes.length > 0) {
     // Resolve unidades e categorias informadas na planilha (cria as que faltam)
     const sheetUnitCodes = [...new Set(rowsToProcess.map(r => r.unitCode).filter((u): u is string => !!u))]
@@ -188,18 +196,15 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
       where: {
         code: { in: missingCodes },
         defaultLocationId: locationId,
-      }
+      },
+      include: productInclude,
     })
-    for (const p of newlyCreated) {
-      productMap.set(p.code, p)
-    }
+    newlyCreated.filter(p => !productsByCode.has(p.code)).forEach(addProduct)
   }
 
   let successCount = 0
-  let createdCount = 0
-  let adjustedCount = 0
-  let unchangedCount = 0
   const rowResults: { id: string; status: 'SUCCESS' | 'ERROR'; errorMessage?: string | null }[] = []
+  const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 4 })
 
   // Process rows with controlled concurrency for fast throughput
   const CONCURRENCY = 10
@@ -211,13 +216,14 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
           throw new Error("Código do produto ausente.")
         }
 
-        const product = productMap.get(row.productCode)
-        if (!product) {
+        const group = productsByCode.get(row.productCode)
+        if (!group?.length) {
           throw new Error("Não há categoria ou unidade padrão para criar o produto.")
         }
+        const product = pickPrimaryProduct(group)
+        const groupIds = group.map(p => p.id)
 
-        const rawQty = Number(row.quantity)
-        const targetQty = Math.max(0, Math.round(rawQty))
+        const targetQty = importTargetQuantity(row.quantity)
         const unitCost = row.unitCost != null ? Number(row.unitCost) : undefined
 
         // Respeita a localização configurada no produto (se for deste almoxarifado);
@@ -230,20 +236,45 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
         let actionMessage = "Sem alterações (estoque já igual)"
 
         await db.$transaction(async (tx) => {
-          // Busca os registros de estoque deste produto neste almoxarifado
+          // Saldo do código neste almoxarifado (somando cadastros duplicados)
           const warehouseStocks = await tx.stock.findMany({
-            where: {
-              productId: product.id,
-              warehouseId,
-            },
+            where: { productId: { in: groupIds }, warehouseId },
             orderBy: { quantity: 'desc' }
           })
 
-          const currentWarehouseQty = warehouseStocks.reduce((sum, s) => sum + Number(s.quantity), 0)
-          const diff = targetQty - currentWarehouseQty
+          const currentWarehouseQty = roundQty(warehouseStocks.reduce((sum, s) => sum + Number(s.quantity), 0))
+          const diff = roundQty(targetQty - currentWarehouseQty)
+          // Toda diferença vira movimentação (Ajuste ±, origem "Importação"), visível no histórico e nos relatórios
+          const movement = {
+            warehouseId,
+            referenceType: IMPORT_REFERENCE,
+            referenceId: batch.id,
+            reason: `Importação de planilha: ${fmt(currentWarehouseQty)} → ${fmt(targetQty)}`,
+            performedById: session.userId,
+          }
 
           if (diff > 0) {
-            // Planilha tem MAIS do que o sistema: adiciona apenas a diferença na localização do produto
+            await createStockMovement({ ...movement, productId: product.id, locationId: targetLocationId, type: 'ADJUSTMENT_IN', quantity: diff }, tx)
+            actionMessage = currentWarehouseQty === 0
+              ? `Novo saldo importado (+${fmt(diff)})`
+              : `Estoque ajustado: ${fmt(currentWarehouseQty)} → ${fmt(targetQty)} (+${fmt(diff)})`
+          } else if (diff < 0) {
+            // Planilha tem MENOS do que o sistema: baixa primeiro da localização do produto principal
+            let remainingToDeduct = -diff
+            const rank = (s: { productId: string; locationId: string }) =>
+              s.productId === product.id ? (s.locationId === targetLocationId ? 0 : 1) : 2
+            const sortedStocks = [...warehouseStocks].sort((a, b) => rank(a) - rank(b) || b.quantity - a.quantity)
+
+            for (const st of sortedStocks) {
+              if (remainingToDeduct <= 0) break
+              if (st.quantity <= 0) continue
+              const deductFromLoc = st.quantity <= remainingToDeduct ? st.quantity : remainingToDeduct
+              remainingToDeduct = roundQty(remainingToDeduct - deductFromLoc)
+              await createStockMovement({ ...movement, productId: st.productId, locationId: st.locationId, type: 'ADJUSTMENT_OUT', quantity: deductFromLoc }, tx)
+            }
+
+            actionMessage = `Estoque ajustado: ${fmt(currentWarehouseQty)} → ${fmt(targetQty)} (${fmt(diff)})`
+          } else if (warehouseStocks.length === 0) {
             await tx.stock.upsert({
               where: {
                 productId_locationId: {
@@ -251,76 +282,19 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
                   locationId: targetLocationId,
                 }
               },
-              update: {
-                quantity: { increment: diff }
-              },
+              update: {},
               create: {
                 productId: product.id,
                 warehouseId,
                 locationId: targetLocationId,
-                quantity: diff,
+                quantity: 0,
                 reservedQuantity: 0
               }
             })
-
-            if (currentWarehouseQty === 0) {
-              createdCount++
-              actionMessage = `Novo saldo importado (+${diff})`
-            } else {
-              adjustedCount++
-              actionMessage = `Estoque ajustado: ${currentWarehouseQty} → ${targetQty} (+${diff})`
-            }
-          } else if (diff < 0) {
-            // Planilha tem MENOS do que o sistema: reduz a diferença para igualar à planilha (sem gerar histórico de movimentação)
-            let remainingToDeduct = Math.abs(diff)
-
-            // Prioriza deduzir da localização do produto primeiro, depois das demais localizações do almoxarifado
-            const sortedStocks = [...warehouseStocks].sort((a, b) => {
-              if (a.locationId === targetLocationId) return -1
-              if (b.locationId === targetLocationId) return 1
-              return b.quantity - a.quantity
-            })
-
-            for (const st of sortedStocks) {
-              if (remainingToDeduct <= 0) break
-              if (st.quantity <= 0) continue
-
-              const deductFromLoc = Math.min(st.quantity, remainingToDeduct)
-              remainingToDeduct -= deductFromLoc
-
-              await tx.stock.update({
-                where: { id: st.id },
-                data: { quantity: { decrement: deductFromLoc } }
-              })
-            }
-
-            adjustedCount++
-            actionMessage = `Estoque ajustado: ${currentWarehouseQty} → ${targetQty} (${diff})`
+            actionMessage = `Item cadastrado no almoxarifado (saldo 0)`
           } else {
-            if (warehouseStocks.length === 0) {
-              await tx.stock.upsert({
-                where: {
-                  productId_locationId: {
-                    productId: product.id,
-                    locationId: targetLocationId,
-                  }
-                },
-                update: {},
-                create: {
-                  productId: product.id,
-                  warehouseId,
-                  locationId: targetLocationId,
-                  quantity: 0,
-                  reservedQuantity: 0
-                }
-              })
-              createdCount++
-              actionMessage = `Item cadastrado no almoxarifado (saldo 0)`
-            } else {
-              // Quantidade idêntica no sistema e na planilha: mantém sem criar movimentação duplicada
-              unchangedCount++
-              actionMessage = `Mantido (${targetQty} em estoque)`
-            }
+            // Quantidade idêntica no sistema e na planilha: mantém sem criar movimentação duplicada
+            actionMessage = `Mantido (${fmt(targetQty)} em estoque)`
           }
 
           // Atualiza nome do produto e/ou custo unitário se necessário (nunca sobrescreve defaultLocationId existente)
@@ -330,6 +304,7 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
           }
           if (row.productName && row.productName !== 'N/A' && row.productName !== product.name) {
             productUpdates.name = row.productName
+            actionMessage += ` · nome atualizado (antes: "${product.name}")`
           }
           if (unitCost != null && unitCost > 0) {
             const currentAvg = product.averageCost != null ? Number(product.averageCost) : null
@@ -343,10 +318,8 @@ export async function executeImportBatchAction(batchId: string, rowIds?: string[
               where: { id: product.id },
               data: productUpdates
             })
-            if (productUpdates.name) product.name = productUpdates.name
-            if (productUpdates.averageCost !== undefined) product.averageCost = productUpdates.averageCost as any
           }
-        })
+        }, { timeout: 30000 })
 
         rowResults.push({ id: row.id, status: 'SUCCESS', errorMessage: actionMessage })
         successCount++

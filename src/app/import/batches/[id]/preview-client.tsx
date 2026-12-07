@@ -27,6 +27,7 @@ export function PreviewClient({ batch }: { batch: any }) {
   const [rows, setRows] = useState<any[]>(batch.rows)
   const [batchStatus, setBatchStatus] = useState<string>(batch.status)
   const [isExecuting, setIsExecuting] = useState(false)
+  const [onlyChanges, setOnlyChanges] = useState(false)
   const [progress, setProgress] = useState<{
     processed: number
     total: number
@@ -42,6 +43,9 @@ export function PreviewClient({ batch }: { batch: any }) {
   const pendingRows = rows.filter((r: any) => r.status === 'PENDING')
   const successRows = rows.filter((r: any) => r.status === 'SUCCESS')
   const errorRows = rows.filter((r: any) => r.status === 'ERROR')
+  const isChange = (r: any) => r.status !== 'PENDING' || r.isNewProduct || r.diffQty !== 0 || r.currentName
+  const changeRows = rows.filter(isChange)
+  const visibleRows = onlyChanges ? changeRows : rows
 
   const handleExecute = async () => {
     const toProcess = rows.filter((r: any) => r.status === 'PENDING')
@@ -209,7 +213,11 @@ export function PreviewClient({ batch }: { batch: any }) {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between py-4">
           <CardTitle>Linhas da Planilha</CardTitle>
-          <div className="flex gap-3 text-sm">
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex items-center gap-1.5 text-muted-foreground cursor-pointer">
+              <input type="checkbox" checked={onlyChanges} onChange={(e) => setOnlyChanges(e.target.checked)} />
+              Só o que muda ({formatNumber(changeRows.length)})
+            </label>
             <span className="flex items-center gap-1.5 text-muted-foreground"><div className="w-2 h-2 rounded-full bg-slate-300"/> Pendentes ({formatNumber(pendingRows.length)})</span>
             <span className="flex items-center gap-1.5 text-success"><div className="w-2 h-2 rounded-full bg-success"/> Sucesso ({formatNumber(successRows.length)})</span>
             <span className="flex items-center gap-1.5 text-destructive"><div className="w-2 h-2 rounded-full bg-destructive"/> Erro ({formatNumber(errorRows.length)})</span>
@@ -231,12 +239,20 @@ export function PreviewClient({ batch }: { batch: any }) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row: any) => {
+                {visibleRows.map((row: any) => {
                   const diff = row.diffQty ?? 0
                   return (
                     <TableRow key={row.id}>
                       <TableCell className="font-medium">{row.productCode}</TableCell>
-                      <TableCell>{row.productName}</TableCell>
+                      <TableCell>
+                        {row.productName}
+                        {row.status === 'PENDING' && row.currentName && (
+                          <p className="text-[11px] text-amber-600">Nome no sistema: {row.currentName}</p>
+                        )}
+                        {row.status === 'PENDING' && row.duplicates > 1 && (
+                          <p className="text-[11px] text-amber-600">{row.duplicates} cadastros com este código — saldo somado</p>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right text-muted-foreground">
                         {row.isNewProduct ? (
                           <span className="text-xs italic">Novo</span>

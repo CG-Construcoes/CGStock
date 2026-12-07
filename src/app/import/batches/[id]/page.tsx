@@ -3,6 +3,7 @@ import { warehouseScopeIds } from "@/lib/dal"
 import { notFound } from "next/navigation"
 import { requirePermissionPage } from "@/lib/permissions"
 import { PreviewClient } from "./preview-client"
+import { importTargetQuantity, pickPrimaryProduct, roundQty } from "@/lib/import-parser"
 
 export const metadata = {
   title: "Preview de Importação | CGStock",
@@ -39,6 +40,8 @@ export default async function ImportPreviewPage({ params }: { params: Promise<{ 
         },
         select: {
           code: true,
+          name: true,
+          createdAt: true,
           stocks: {
             where: { warehouseId: batch.warehouseId },
             select: { quantity: true },
@@ -47,25 +50,30 @@ export default async function ImportPreviewPage({ params }: { params: Promise<{ 
       })
     : []
 
-  const stockByCode = new Map<string, number>()
-  for (const p of existingProducts) {
-    const totalQty = p.stocks.reduce((sum, s) => sum + Number(s.quantity), 0)
-    stockByCode.set(p.code, totalQty)
+  // Mesma regra da execução: cadastros duplicados do mesmo código somam um só saldo
+  const groups = new Map<string, typeof existingProducts>()
+  for (const p of existingProducts) groups.set(p.code, [...(groups.get(p.code) ?? []), p])
+  const stockByCode = new Map<string, { qty: number; name: string; duplicates: number }>()
+  for (const [code, group] of groups) {
+    const qty = roundQty(group.reduce((sum, p) => sum + p.stocks.reduce((s, st) => s + Number(st.quantity), 0), 0))
+    stockByCode.set(code, { qty, name: pickPrimaryProduct(group).name, duplicates: group.length })
   }
 
   const serializedBatch = {
     ...batch,
     rows: batch.rows.map((row) => {
-      const targetQty = Math.max(0, Math.round(Number(row.quantity)))
-      const hasProductInSystem = stockByCode.has(row.productCode)
-      const currentQty = stockByCode.get(row.productCode) ?? 0
+      const targetQty = importTargetQuantity(row.quantity)
+      const existing = stockByCode.get(row.productCode)
+      const currentQty = existing?.qty ?? 0
       return {
         ...row,
         quantity: Number(row.quantity),
         targetQty,
-        currentQty: hasProductInSystem ? currentQty : null,
-        diffQty: targetQty - currentQty,
-        isNewProduct: !hasProductInSystem,
+        currentQty: existing ? currentQty : null,
+        diffQty: roundQty(targetQty - currentQty),
+        isNewProduct: !existing,
+        currentName: existing && existing.name !== row.productName ? existing.name : null,
+        duplicates: existing?.duplicates ?? 0,
         unitCost: row.unitCost !== null ? Number(row.unitCost) : null,
       }
     }),

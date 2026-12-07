@@ -153,3 +153,27 @@ export function parseImportSheet(rows: unknown[][]): ImportRow[] {
   }
   return out
 }
+
+/** referenceType das movimentações geradas ao executar um lote de importação */
+export const IMPORT_REFERENCE = "IMPORT"
+
+/** Arredonda na mesma precisão do lote (Decimal 18,4). */
+export function roundQty(value: number): number {
+  return Math.round(value * 10000) / 10000
+}
+
+/** Saldo-alvo de uma linha: sem negativos e sem perder frações (ex.: 10152,89 KG). */
+export function importTargetQuantity(raw: unknown): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? roundQty(n) : 0
+}
+
+/**
+ * Produtos com o mesmo código no almoxarifado (cadastros duplicados) contam
+ * como um só saldo. O principal — maior saldo, depois o mais antigo — recebe
+ * as entradas e o nome/custo da planilha.
+ */
+export function pickPrimaryProduct<T extends { createdAt: Date; stocks: { quantity: number }[] }>(products: T[]): T {
+  const total = (p: T) => p.stocks.reduce((sum, s) => sum + Number(s.quantity), 0)
+  return [...products].sort((a, b) => total(b) - total(a) || a.createdAt.getTime() - b.createdAt.getTime())[0]
+}

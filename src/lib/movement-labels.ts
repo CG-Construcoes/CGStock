@@ -24,6 +24,7 @@ export function getMovementTypeLabel(type: string, referenceType?: string | null
   if (referenceType === "TOOL_LOAN") return "Saída — Ferramentaria"
   if (referenceType === "TOOL_LOAN_RETURN") return "Devolução — Ferramentaria"
   if (referenceType === "QUICK_EDIT") return type === "ADJUSTMENT_IN" ? "Edição rápida (+)" : type === "ADJUSTMENT_OUT" ? "Edição rápida (-)" : "Edição rápida"
+  if (referenceType === "IMPORT") return type === "ADJUSTMENT_IN" ? "Importação (+)" : "Importação (-)"
   if (referenceType === "CORRECTION") return type === "ADJUSTMENT_IN" ? "Correção (+)" : "Correção (-)"
   switch (type) {
     case "ENTRY": return "Entrada"

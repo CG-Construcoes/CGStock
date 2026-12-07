@@ -68,6 +68,9 @@ export default async function MovementDetailPage({ params }: { params: Promise<{
   } else if (isCorrection && mov.referenceId) {
     originLink = `/movements/${mov.referenceId}`
     originLabel = "Correção de lançamento"
+  } else if (mov.referenceType === 'IMPORT' && mov.referenceId) {
+    originLink = `/import/batches/${mov.referenceId}`
+    originLabel = "Importação de planilha"
   } else if (mov.referenceType === 'INFORMAKON') {
     originLabel = `Sincronização Informakon (${mov.documentNumber ?? 'documento ERP'})`
   }
